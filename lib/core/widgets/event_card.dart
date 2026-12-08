@@ -18,7 +18,7 @@ class EventCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final cover = EventCover(type: event.coverType);
+    final cover = EventCover(type: event.coverType, path: event.coverPath);
     final details = Padding(
       padding: const EdgeInsets.all(16),
       child: Column(

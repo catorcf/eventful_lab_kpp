@@ -1,15 +1,15 @@
-import 'package:firebase_analytics/firebase_analytics.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/app_analytics.dart';
 import '../core/widgets/event_card.dart';
 import '../core/widgets/load_error.dart';
 import '../state/auth_state.dart';
 import '../state/dashboard_data_state.dart';
 import '../state/dashboard_view_state.dart';
 import 'create_event_screen.dart';
-import 'demo_lists_screen.dart';
 import 'event_details_screen.dart';
+import 'event_lists_screen.dart';
 import 'profile_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
@@ -32,9 +32,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void _selectTab(int index) {
     if (_selectedIndex == index) return;
     setState(() => _selectedIndex = index);
-    FirebaseAnalytics.instance.logScreenView(
-      screenName: _tabs[index].analytics,
-    );
+    appAnalytics?.logScreenView(screenName: _tabs[index].analytics);
   }
 
   void _createEvent() {
@@ -43,7 +41,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     ).push<void>(MaterialPageRoute(builder: (_) => const CreateEventScreen()));
   }
 
-  void _viewEvent(int id) {
+  void _viewEvent(String id) {
     Navigator.of(context).push<void>(
       MaterialPageRoute(builder: (_) => EventDetailsScreen(eventId: id)),
     );
@@ -56,7 +54,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final displayName = user?.displayName;
       return displayName != null && displayName.isNotEmpty
           ? displayName
-          : (user?.email ?? 'Назар');
+          : (user?.email ?? 'Користувач');
     });
     final width = MediaQuery.sizeOf(context).width;
     final useBottomNavigation = width < 768;
@@ -71,7 +69,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
       _ when dataStatus.error != null => LoadError(
         message: dataStatus.error!,
-        onRetry: context.read<DashboardDataState>().load,
+        onRetry: context.read<DashboardDataState>().loadEvents,
       ),
       0 => _EventsTab(
         userName: userName,
@@ -146,7 +144,7 @@ class _EventsTab extends StatelessWidget {
 
   final String userName;
   final VoidCallback onCreate;
-  final ValueChanged<int> onView;
+  final ValueChanged<String> onView;
 
   @override
   Widget build(BuildContext context) {

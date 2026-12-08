@@ -1,17 +1,18 @@
-import 'package:firebase_analytics/firebase_analytics.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/app_analytics.dart';
 import '../core/widgets/custom_text_field.dart';
 import '../core/widgets/event_cover.dart';
 import '../models/event.dart';
+import '../models/image_upload.dart';
 import '../state/dashboard_data_state.dart';
 
 class CreateEventScreen extends StatefulWidget {
   const CreateEventScreen({super.key, this.eventId, this.event})
     : assert((eventId == null) == (event == null));
 
-  final int? eventId;
+  final String? eventId;
   final Event? event;
 
   @override
@@ -28,6 +29,13 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
   late final _locationController = TextEditingController(
     text: widget.event?.location,
   );
+  late final _descriptionController = TextEditingController(
+    text: widget.event?.description,
+  );
+  ImageUpload? _cover;
+  bool _picking = false;
+  String? _fileError;
+  String? _saveError;
 
   EventCoverType get _coverType =>
       widget.event?.coverType ?? EventCoverType.general;
@@ -38,35 +46,53 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
     _dateController.dispose();
     _timeController.dispose();
     _locationController.dispose();
+    _descriptionController.dispose();
     super.dispose();
   }
 
-  void _saveEvent() {
-    if (!_formKey.currentState!.validate()) return;
+  Future<void> _pickCover() async {
+    setState(() {
+      _picking = true;
+      _fileError = null;
+    });
+    try {
+      final file = await ImageUpload.pick();
+      if (mounted && file != null) setState(() => _cover = file);
+    } on FormatException catch (error) {
+      if (mounted) setState(() => _fileError = error.message);
+    } catch (_) {
+      if (mounted) setState(() => _fileError = 'Не вдалося відкрити файл.');
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  Future<void> _saveEvent() async {
+    final data = context.read<DashboardDataState>();
+    if (data.isSaving || _picking || !_formKey.currentState!.validate()) return;
+    setState(() => _saveError = null);
 
     final event = Event(
       title: _titleController.text.trim(),
       date: _dateController.text.trim(),
       time: _timeController.text.trim(),
       location: _locationController.text.trim(),
+      description: _descriptionController.text.trim(),
       coverType: _coverType,
     );
-    final data = context.read<DashboardDataState>();
     final id = widget.eventId;
     final saved = id == null
-        ? data.createEvent(event)
-        : data.updateEvent(id, event);
+        ? await data.createEvent(event, _cover)
+        : await data.updateEvent(id, event, _cover);
+    if (!mounted) return;
     if (!saved) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Не вдалося зберегти подію.')),
+      setState(
+        () => _saveError = data.writeError ?? 'Не вдалося зберегти подію.',
       );
       return;
     }
     if (id == null) {
-      FirebaseAnalytics.instance.logEvent(
-        name: 'event_created',
-        parameters: {'event_title': event.title},
-      );
+      appAnalytics?.logEvent(name: 'event_created');
     }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -104,6 +130,9 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
   @override
   Widget build(BuildContext context) {
     final editing = widget.event != null;
+    final cover = _cover;
+    final saving = context.select((DashboardDataState data) => data.isSaving);
+    final errorStyle = TextStyle(color: Theme.of(context).colorScheme.error);
     final dateField = CustomTextField(
       label: 'Дата (РРРР-ММ-ДД)',
       controller: _dateController,
@@ -139,6 +168,8 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
                         validator: (value) =>
                             value == null || value.trim().isEmpty
                             ? 'Введіть назву події'
+                            : value.trim().length > 160
+                            ? 'Щонайбільше 160 символів'
                             : null,
                       ),
                       LayoutBuilder(
@@ -162,6 +193,19 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
                         validator: (value) =>
                             value == null || value.trim().isEmpty
                             ? 'Вкажіть локацію проведення'
+                            : value.trim().length > 300
+                            ? 'Щонайбільше 300 символів'
+                            : null,
+                      ),
+                      TextFormField(
+                        controller: _descriptionController,
+                        minLines: 2,
+                        maxLines: 5,
+                        decoration: const InputDecoration(
+                          labelText: 'Опис події',
+                        ),
+                        validator: (value) => (value?.trim().length ?? 0) > 4000
+                            ? 'Щонайбільше 4000 символів'
                             : null,
                       ),
                       const SizedBox(height: 16),
@@ -174,9 +218,28 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
                         borderRadius: BorderRadius.circular(12),
                         child: SizedBox(
                           height: 144,
-                          child: EventCover(type: _coverType),
+                          child: cover != null
+                              ? Image.memory(cover.bytes, fit: BoxFit.cover)
+                              : EventCover(
+                                  type: _coverType,
+                                  path: widget.event?.coverPath,
+                                ),
                         ),
                       ),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          onPressed: saving || _picking ? null : _pickCover,
+                          icon: const Icon(Icons.image_outlined),
+                          label: const Text('Вибрати обкладинку'),
+                        ),
+                      ),
+                      Text(_cover?.name ?? 'JPG або PNG, до 5 МіБ'),
+                      if (_fileError case final error?)
+                        Text(error, style: errorStyle),
+                      if (saving || _picking) const LinearProgressIndicator(),
+                      if (_saveError case final error?)
+                        Text(error, style: errorStyle),
                       const SizedBox(height: 24),
                       Wrap(
                         alignment: WrapAlignment.end,
@@ -184,12 +247,20 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
                         runSpacing: 8,
                         children: [
                           TextButton(
-                            onPressed: () => Navigator.of(context).pop(),
+                            onPressed: saving
+                                ? null
+                                : () => Navigator.of(context).pop(),
                             child: const Text('Скасувати'),
                           ),
                           FilledButton(
-                            onPressed: _saveEvent,
-                            child: const Text('Зберегти подію'),
+                            onPressed: saving || _picking ? null : _saveEvent,
+                            child: Text(
+                              saving
+                                  ? (_cover == null
+                                        ? 'Збереження…'
+                                        : 'Завантаження обкладинки…')
+                                  : 'Зберегти подію',
+                            ),
                           ),
                         ],
                       ),

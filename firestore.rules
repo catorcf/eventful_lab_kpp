@@ -1,0 +1,58 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function owner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function text(value, maximum) {
+      return value is string && value.size() > 0 && value.size() <= maximum;
+    }
+
+    function mediaPath(path, uid, folder) {
+      return path is string
+        && path.matches('(firebase|supabase)/users/' + uid + '/'
+          + folder + '/[a-f0-9]{32}[.](jpg|png)');
+    }
+
+    function validProfile(uid) {
+      let data = request.resource.data;
+      return data.keys().hasOnly(['contactEmail', 'avatarPath'])
+        && (!('contactEmail' in data) || text(data.contactEmail, 254))
+        && (!('avatarPath' in data) || mediaPath(data.avatarPath, uid, 'avatars'));
+    }
+
+    function validEvent(uid) {
+      let data = request.resource.data;
+      return data.keys().hasAll(['title', 'date', 'time', 'location'])
+        && data.keys().hasOnly([
+          'title', 'date', 'time', 'location', 'description', 'coverType', 'coverPath'
+        ])
+        && text(data.title, 160)
+        && text(data.location, 300)
+        && data.date is string && data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+        && data.time is string && data.time.matches('([01][0-9]|2[0-3]):[0-5][0-9]')
+        && (!('description' in data) || (data.description is string && data.description.size() <= 4000))
+        && (!('coverType' in data) || data.coverType in ['festival', 'conference', 'gala', 'workshop', 'general'])
+        && (!('coverPath' in data) || mediaPath(data.coverPath, uid, 'covers'));
+    }
+
+    match /users/{uid} {
+      allow get: if owner(uid);
+      allow create, update: if owner(uid) && validProfile(uid);
+
+      match /events/{id} {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && validEvent(uid);
+      }
+
+      match /guests/{id} {
+        allow read: if owner(uid);
+      }
+
+      match /tasks/{id} {
+        allow read: if owner(uid);
+      }
+    }
+  }
+}

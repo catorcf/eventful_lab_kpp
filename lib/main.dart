@@ -1,14 +1,21 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuth;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:provider/provider.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
+import 'core/app_analytics.dart';
 import 'core/widgets/load_error.dart';
 import 'firebase_options.dart';
 import 'repositories/auth_repository.dart';
+import 'repositories/event_repository.dart';
+import 'repositories/media_repository.dart';
+import 'repositories/profile_repository.dart';
 import 'screens/login_screen.dart';
 import 'screens/dashboard_screen.dart';
 import 'state/auth_state.dart';
@@ -18,7 +25,26 @@ import 'state/dashboard_view_state.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  await Firebase.initializeApp(
+    options: useFirebaseEmulators
+        ? const FirebaseOptions(
+            apiKey: 'demo-eventful',
+            appId: '1:123456789:web:abcdef1234567890',
+            messagingSenderId: '123456789',
+            projectId: 'demo-eventful',
+            authDomain: 'demo-eventful.firebaseapp.com',
+            storageBucket: 'demo-eventful.appspot.com',
+          )
+        : DefaultFirebaseOptions.currentPlatform,
+  );
+  if (useFirebaseEmulators) {
+    await FirebaseAuth.instance.useAuthEmulator('127.0.0.1', 9099);
+    FirebaseFirestore.instance.useFirestoreEmulator('127.0.0.1', 8080);
+    await FirebaseStorage.instance.useStorageEmulator('127.0.0.1', 9199);
+    runApp(const MyApp());
+    return;
+  }
+  await MediaRepository.configure();
 
   FlutterError.onError = (FlutterErrorDetails details) {
     FlutterError.presentError(details);
@@ -39,16 +65,20 @@ Future<void> main() async {
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
-  static final FirebaseAnalytics analytics = FirebaseAnalytics.instance;
-  static final FirebaseAnalyticsObserver observer = FirebaseAnalyticsObserver(
-    analytics: analytics,
-  );
-
   @override
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
-        ChangeNotifierProvider(create: (_) => AuthState(AuthRepository())),
+        ChangeNotifierProvider(
+          create: (_) => AuthState(
+            AuthRepository(),
+            (uid) => ProfileRepository(
+              FirebaseFirestore.instance,
+              uid,
+              MediaRepository(uid),
+            ),
+          ),
+        ),
         ChangeNotifierProvider(
           lazy: false,
           create: (_) => DashboardViewState()..restoreLayout(),
@@ -61,7 +91,10 @@ class MyApp extends StatelessWidget {
           colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
           useMaterial3: true,
         ),
-        navigatorObservers: [observer],
+        navigatorObservers: [
+          if (appAnalytics case final analytics?)
+            FirebaseAnalyticsObserver(analytics: analytics),
+        ],
         home: const _AuthGate(),
       ),
     );
@@ -91,11 +124,23 @@ class _AuthGate extends StatelessWidget {
         ),
       );
     }
-    if (session.uid == null) return const LoginScreen();
+    final uid = session.uid;
+    if (uid == null) return const LoginScreen();
 
-    return ChangeNotifierProvider(
-      key: ValueKey(session.uid),
-      create: (_) => DashboardDataState()..load(),
+    return MultiProvider(
+      key: ValueKey(uid),
+      providers: [
+        Provider(create: (_) => MediaRepository(uid)),
+        ChangeNotifierProvider(
+          create: (context) => DashboardDataState(
+            EventRepository(
+              FirebaseFirestore.instance,
+              uid,
+              context.read<MediaRepository>(),
+            ),
+          )..load(),
+        ),
+      ],
       child: const _DashboardNavigator(),
     );
   }
@@ -110,7 +155,10 @@ class _DashboardNavigator extends StatefulWidget {
 
 class _DashboardNavigatorState extends State<_DashboardNavigator> {
   final _navigatorKey = GlobalKey<NavigatorState>();
-  late final _observer = FirebaseAnalyticsObserver(analytics: MyApp.analytics);
+  late final _observers = [
+    if (appAnalytics case final analytics?)
+      FirebaseAnalyticsObserver(analytics: analytics),
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -118,7 +166,7 @@ class _DashboardNavigatorState extends State<_DashboardNavigator> {
       onPopWithResult: (result) => _navigatorKey.currentState!.pop(result),
       child: Navigator(
         key: _navigatorKey,
-        observers: [_observer],
+        observers: _observers,
         onGenerateRoute: (_) =>
             MaterialPageRoute<void>(builder: (_) => const DashboardScreen()),
       ),

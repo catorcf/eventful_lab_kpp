@@ -4,6 +4,8 @@ import 'package:sentry_flutter/sentry_flutter.dart';
 
 import '../core/widgets/custom_text_field.dart';
 import '../core/widgets/load_error.dart';
+import '../core/widgets/stored_image.dart';
+import '../models/image_upload.dart';
 import '../state/auth_state.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -18,18 +20,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final _passwordFormKey = GlobalKey<FormState>();
 
   final _nameController = TextEditingController();
-  final _photoUrlController = TextEditingController();
+  final _contactEmailController = TextEditingController();
   final _oldPasswordController = TextEditingController();
   final _newPasswordController = TextEditingController();
 
   bool _initializedProfileFields = false;
 
-  final List<String> _presetAvatars = [
-    'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200',
-    'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=200',
-    'https://images.unsplash.com/photo-1527980965255-d3b416303d12?w=200',
-    'https://images.unsplash.com/photo-1633332755192-727a05c4013d?w=200',
-  ];
+  bool _pickingAvatar = false;
+  String? _avatarFileError;
 
   @override
   void initState() {
@@ -44,7 +42,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   @override
   void dispose() {
     _nameController.dispose();
-    _photoUrlController.dispose();
+    _contactEmailController.dispose();
     _oldPasswordController.dispose();
     _newPasswordController.dispose();
     super.dispose();
@@ -55,7 +53,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     final success = await context.read<AuthState>().updateProfile(
       displayName: _nameController.text,
-      photoURL: _photoUrlController.text,
+      contactEmail: _contactEmailController.text,
     );
     if (!mounted || !success) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -96,59 +94,30 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
-  void _showAvatarPickerDialog() {
-    showDialog(
-      context: context,
-      useRootNavigator: false,
-      builder: (context) => AlertDialog(
-        title: const Text('Вибір фото профілю'),
-        content: SizedBox(
-          width: 450,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Оберіть із готових зображень:'),
-              const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: _presetAvatars.map((url) {
-                  return InkWell(
-                    onTap: () {
-                      setState(() => _photoUrlController.text = url);
-                      Navigator.pop(context);
-                    },
-                    child: CircleAvatar(
-                      radius: 32,
-                      backgroundImage: NetworkImage(url),
-                    ),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 24),
-              const Text('Або введіть власне HTTPS-посилання:'),
-              CustomTextField(
-                label: 'HTTPS URL зображення',
-                controller: _photoUrlController,
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('ЗАКРИТИ'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              setState(() {});
-              Navigator.pop(context);
-            },
-            child: const Text('ЗАСТОСУВАТИ'),
-          ),
-        ],
-      ),
-    );
+  Future<void> _pickAvatar() async {
+    final auth = context.read<AuthState>();
+    setState(() {
+      _pickingAvatar = true;
+      _avatarFileError = null;
+    });
+    auth.clearError(AuthAction.uploadAvatar);
+    try {
+      final file = await ImageUpload.pick();
+      if (!mounted || file == null) return;
+      final saved = await auth.uploadAvatar(file);
+      if (!mounted || !saved) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Фото профілю оновлено.')));
+    } on FormatException catch (error) {
+      if (mounted) setState(() => _avatarFileError = error.message);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _avatarFileError = 'Не вдалося відкрити файл.');
+      }
+    } finally {
+      if (mounted) setState(() => _pickingAvatar = false);
+    }
   }
 
   // Генерація тестової помилки для Завдання 2
@@ -177,11 +146,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final profileError = auth.errorFor(AuthAction.loadProfile);
     final isSavingProfile = auth.isRunning(AuthAction.updateProfile);
     final isChangingPassword = auth.isRunning(AuthAction.changePassword);
+    final profileBusy = auth.isBusy || _pickingAvatar;
+    final uploading = auth.isRunning(AuthAction.uploadAvatar);
     final errorStyle = TextStyle(color: Theme.of(context).colorScheme.error);
 
     if (auth.profileLoaded && !_initializedProfileFields) {
-      _nameController.text = user?.displayName ?? 'Назар';
-      _photoUrlController.text = user?.photoURL ?? _presetAvatars.first;
+      _nameController.text = user?.displayName ?? '';
+      _contactEmailController.text =
+          auth.profile.contactEmail ?? user?.email ?? '';
       _initializedProfileFields = true;
     }
 
@@ -199,7 +171,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
           const SizedBox(width: 8),
           TextButton.icon(
-            onPressed: auth.isBusy ? null : _signOut,
+            onPressed: profileBusy ? null : _signOut,
             icon: auth.isRunning(AuthAction.signOut)
                 ? const SizedBox.square(
                     dimension: 16,
@@ -221,33 +193,40 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
+                        Wrap(
+                          spacing: 24,
+                          runSpacing: 12,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            CircleAvatar(
-                              radius: 44,
-                              backgroundColor: Colors.deepPurple[100],
-                              backgroundImage:
-                                  _photoUrlController.text.isNotEmpty
-                                  ? NetworkImage(_photoUrlController.text)
-                                  : null,
-                              child: _photoUrlController.text.isEmpty
-                                  ? const Icon(
-                                      Icons.person,
-                                      size: 44,
-                                      color: Colors.deepPurple,
-                                    )
-                                  : null,
+                            ClipOval(
+                              child: SizedBox.square(
+                                dimension: 96,
+                                child: StoredImage(
+                                  path: auth.profile.avatarPath,
+                                  legacyUrl: user?.photoURL,
+                                  fallback: const CircleAvatar(
+                                    child: Icon(Icons.person, size: 44),
+                                  ),
+                                ),
+                              ),
                             ),
-                            const SizedBox(width: 24),
                             ElevatedButton.icon(
-                              onPressed: auth.isBusy
-                                  ? null
-                                  : _showAvatarPickerDialog,
+                              onPressed: profileBusy ? null : _pickAvatar,
                               icon: const Icon(Icons.photo_camera_outlined),
-                              label: const Text('Змінити фото (HTTPS)'),
+                              label: Text(
+                                uploading
+                                    ? 'Завантаження фото…'
+                                    : 'Вибрати фото JPG або PNG',
+                              ),
                             ),
                           ],
                         ),
+                        if (uploading || _pickingAvatar)
+                          const LinearProgressIndicator(),
+                        if (_avatarFileError ??
+                                auth.errorFor(AuthAction.uploadAvatar)
+                            case final error?)
+                          Text(error, style: errorStyle),
                         const SizedBox(height: 32),
                         Form(
                           key: _profileFormKey,
@@ -272,21 +251,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                     : null,
                               ),
                               CustomTextField(
-                                label: 'HTTPS URL фото профілю',
-                                controller: _photoUrlController,
-                                prefixIcon: Icons.link,
-                                validator: (val) {
-                                  if (val != null &&
-                                      val.isNotEmpty &&
-                                      !val.startsWith('https://')) {
-                                    return 'Посилання повинно починатися з https://';
+                                label: 'Контактний email',
+                                controller: _contactEmailController,
+                                prefixIcon: Icons.mail_outline,
+                                keyboardType: TextInputType.emailAddress,
+                                validator: (value) {
+                                  final email = value?.trim() ?? '';
+                                  if (email.length > 254 ||
+                                      !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
+                                          .hasMatch(email)) {
+                                    return 'Вкажіть коректну електронну пошту';
                                   }
                                   return null;
                                 },
                               ),
                               const SizedBox(height: 8),
                               Text(
-                                'Електронна пошта: ${user?.email ?? "Не вказано"}',
+                                'Email для входу: ${user?.email ?? "Не вказано"}',
                                 style: const TextStyle(color: Colors.grey),
                               ),
                               if (auth.errorFor(AuthAction.updateProfile)
@@ -304,7 +285,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                       vertical: 16,
                                     ),
                                   ),
-                                  onPressed: auth.isBusy ? null : _saveProfile,
+                                  onPressed: profileBusy ? null : _saveProfile,
                                   child: isSavingProfile
                                       ? const SizedBox(
                                           width: 20,
@@ -361,7 +342,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               Align(
                                 alignment: Alignment.centerRight,
                                 child: ElevatedButton(
-                                  onPressed: auth.isBusy
+                                  onPressed: profileBusy
                                       ? null
                                       : _changePassword,
                                   child: isChangingPassword

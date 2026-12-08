@@ -1,9 +1,9 @@
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_analytics/firebase_analytics.dart';
+
+import '../core/app_analytics.dart';
 
 class AuthRepository {
   final FirebaseAuth _firebaseAuth = FirebaseAuth.instance;
-  final FirebaseAnalytics _analytics = FirebaseAnalytics.instance;
 
   Stream<User?> get authStateChanges => _firebaseAuth.authStateChanges();
 
@@ -30,7 +30,7 @@ class AuthRepository {
       );
       await credential.user?.updateDisplayName(displayName.trim());
       await credential.user?.reload();
-      await _analytics.logSignUp(signUpMethod: 'email_password');
+      await appAnalytics?.logSignUp(signUpMethod: 'email_password');
     } on FirebaseAuthException catch (e) {
       throw _handleAuthError(e);
     }
@@ -42,7 +42,7 @@ class AuthRepository {
         email: email.trim(),
         password: password,
       );
-      await _analytics.logLogin(loginMethod: 'email_password');
+      await appAnalytics?.logLogin(loginMethod: 'email_password');
     } on FirebaseAuthException catch (e) {
       throw _handleAuthError(e);
     }
@@ -51,7 +51,7 @@ class AuthRepository {
   Future<void> sendPasswordResetEmail({required String email}) async {
     try {
       await _firebaseAuth.sendPasswordResetEmail(email: email.trim());
-      await _analytics.logEvent(name: 'password_reset_requested');
+      await appAnalytics?.logEvent(name: 'password_reset_requested');
     } on FirebaseAuthException catch (e) {
       throw _handleAuthError(e);
     }
@@ -69,7 +69,7 @@ class AuthRepository {
         await user.updatePhotoURL(photoURL.trim());
       }
       await user.reload();
-      await _analytics.logEvent(name: 'profile_updated');
+      await appAnalytics?.logEvent(name: 'profile_updated');
     } on FirebaseAuthException catch (e) {
       throw _handleAuthError(e);
     }
@@ -91,14 +91,14 @@ class AuthRepository {
       );
       await user.reauthenticateWithCredential(cred);
       await user.updatePassword(newPassword);
-      await _analytics.logEvent(name: 'password_changed');
+      await appAnalytics?.logEvent(name: 'password_changed');
     } on FirebaseAuthException catch (e) {
       throw _handleAuthError(e);
     }
   }
 
   Future<void> signOut() async {
-    await _analytics.logEvent(name: 'user_logout');
+    await appAnalytics?.logEvent(name: 'user_logout');
     await _firebaseAuth.signOut();
   }
 

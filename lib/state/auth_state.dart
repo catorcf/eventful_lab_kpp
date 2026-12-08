@@ -3,7 +3,11 @@ import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
+import '../models/image_upload.dart';
+import '../models/profile_details.dart';
 import '../repositories/auth_repository.dart';
+import '../repositories/profile_repository.dart';
+import 'storage_error.dart';
 
 enum AuthAction {
   signIn,
@@ -11,19 +15,22 @@ enum AuthAction {
   resetPassword,
   loadProfile,
   updateProfile,
+  uploadAvatar,
   changePassword,
   signOut,
 }
 
 class AuthState extends ChangeNotifier {
-  AuthState(this._repository) {
+  AuthState(this._repository, this._profileRepository) {
     listenForSession();
   }
 
   final AuthRepository _repository;
+  final ProfileRepository Function(String uid) _profileRepository;
   StreamSubscription<User?>? _sessionSubscription;
   User? _user;
   String? _loadedProfileUid;
+  ProfileDetails _profile = const ProfileDetails();
   bool _checkingSession = true;
   String? _sessionError;
   AuthAction? _activeAction;
@@ -31,6 +38,7 @@ class AuthState extends ChangeNotifier {
   bool _disposed = false;
 
   User? get user => _user;
+  ProfileDetails get profile => _profile;
   String? get sessionUid =>
       isRunning(AuthAction.signIn) || isRunning(AuthAction.signUp)
       ? null
@@ -51,6 +59,7 @@ class AuthState extends ChangeNotifier {
       (user) {
         if (user?.uid != _user?.uid) {
           _loadedProfileUid = null;
+          _profile = const ProfileDetails();
           _errors.clear();
         }
         _user = user;
@@ -97,26 +106,46 @@ class AuthState extends ChangeNotifier {
 
   Future<bool> loadProfile() => _run(AuthAction.loadProfile, () async {
     final uid = _user?.uid;
-    final profile = await _repository.loadProfile();
+    final account = await _repository.loadProfile();
+    if (uid == null || account?.uid != uid) {
+      throw 'Не вдалося завантажити профіль.';
+    }
+    final details = await _profileRepository(uid).load();
     if (_user?.uid != uid) return;
-    if (profile == null) throw 'Не вдалося завантажити профіль.';
-    _user = profile;
-    _loadedProfileUid = profile.uid;
+    _user = account;
+    _profile = details;
+    _loadedProfileUid = uid;
   });
 
   Future<bool> updateProfile({
     required String displayName,
-    required String photoURL,
+    required String contactEmail,
   }) => _run(AuthAction.updateProfile, () async {
-    try {
-      await _repository.updateProfile(
-        displayName: displayName,
-        photoURL: photoURL,
-      );
-    } finally {
-      _user = _repository.currentUser;
-    }
+    final uid = _user?.uid;
+    if (uid == null) throw 'Спочатку увійдіть у застосунок.';
+    final email = contactEmail.trim();
+    await _profileRepository(uid).saveContactEmail(email);
+    if (_user?.uid != uid) return;
+    _profile = ProfileDetails(
+      contactEmail: email,
+      avatarPath: _profile.avatarPath,
+    );
+    await _repository.updateProfile(displayName: displayName);
+    if (_user?.uid == uid) _user = _repository.currentUser;
   });
+
+  Future<bool> uploadAvatar(ImageUpload file) =>
+      _run(AuthAction.uploadAvatar, () async {
+        final uid = _user?.uid;
+        if (uid == null) throw 'Спочатку увійдіть у застосунок.';
+        final path = await _profileRepository(uid).saveAvatar(file);
+        if (_user?.uid == uid) {
+          _profile = ProfileDetails(
+            contactEmail: _profile.contactEmail,
+            avatarPath: path,
+          );
+        }
+      });
 
   Future<bool> changePassword({
     required String currentPassword,
@@ -144,9 +173,10 @@ class AuthState extends ChangeNotifier {
       await operation();
       return true;
     } catch (error) {
-      _errors[action] = error is String
-          ? error
-          : 'Операція не вдалася. Спробуйте ще раз.';
+      _errors[action] = storageError(
+        error,
+        'Операція не вдалася. Спробуйте ще раз.',
+      );
       return false;
     } finally {
       _activeAction = null;

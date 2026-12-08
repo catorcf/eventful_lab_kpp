@@ -1,30 +1,46 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
+import 'dart:convert';
+import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:event_organizer/main.dart';
+import 'package:event_organizer/models/event.dart';
+import 'package:event_organizer/models/image_upload.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  test('Event reads records that predate descriptions and file covers', () {
+    final event = Event.fromMap({
+      'title': 'Eventful',
+      'date': '2026-12-10',
+      'time': '09:00',
+      'location': 'Львів',
+    });
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    expect(event.description, isEmpty);
+    expect(event.coverPath, isNull);
+    expect(event.coverType, EventCoverType.general);
+    expect(event.toFields()['title'], 'Eventful');
+  });
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+  testWidgets('ImageUpload accepts a decodable PNG', (tester) async {
+    final png = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEklEQVR4nGP8z4AdMOEQH6QSAM1BAQ/oQeJvAAAAAElFTkSuQmCC',
+    );
+    final image = await tester.runAsync(
+      () => ImageUpload.fromBytes('cover.PNG', png),
+    );
+    expect(image?.contentType, 'image/png');
+    expect(image?.extension, 'png');
+  });
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+  test('ImageUpload rejects mismatched and oversized files', () async {
+    final renamedText = Uint8List.fromList(utf8.encode('This is not an image'));
+    await expectLater(
+      ImageUpload.fromBytes('photo.jpg', renamedText),
+      throwsFormatException,
+    );
+    await expectLater(
+      ImageUpload.fromBytes('cover.png', Uint8List(ImageUpload.maxBytes + 1)),
+      throwsFormatException,
+    );
   });
 }

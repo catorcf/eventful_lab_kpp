@@ -9,7 +9,7 @@ import 'create_event_screen.dart';
 class EventDetailsScreen extends StatelessWidget {
   const EventDetailsScreen({super.key, required this.eventId});
 
-  final int eventId;
+  final String eventId;
 
   void _editEvent(BuildContext context, Event event) {
     Navigator.of(context).push<void>(
@@ -39,11 +39,19 @@ class EventDetailsScreen extends StatelessWidget {
       ),
     );
     if (!context.mounted || confirmed != true) return;
-    final deleted = context.read<DashboardDataState>().deleteEvent(eventId);
+    final data = context.read<DashboardDataState>();
+    final deleted = await data.deleteEvent(eventId);
+    if (!context.mounted) return;
     if (deleted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('Подію видалено.')));
       Navigator.of(context).pop();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(data.writeError ?? 'Не вдалося видалити подію.'),
+        ),
+      );
     }
   }
 
@@ -52,6 +60,7 @@ class EventDetailsScreen extends StatelessWidget {
     final event = context.select(
       (DashboardDataState data) => data.eventById(eventId),
     );
+    final saving = context.select((DashboardDataState data) => data.isSaving);
     if (event == null) {
       return Scaffold(
         appBar: AppBar(title: const Text('Перегляд події')),
@@ -75,7 +84,10 @@ class EventDetailsScreen extends StatelessWidget {
                 children: [
                   SizedBox(
                     height: 200,
-                    child: EventCover(type: event.coverType),
+                    child: EventCover(
+                      type: event.coverType,
+                      path: event.coverPath,
+                    ),
                   ),
                   Padding(
                     padding: const EdgeInsets.all(24),
@@ -105,18 +117,30 @@ class EventDetailsScreen extends StatelessWidget {
                           title: const Text('Локація'),
                           subtitle: Text(event.location),
                         ),
+                        if (event.description.isNotEmpty)
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(Icons.notes_outlined),
+                            title: const Text('Опис'),
+                            subtitle: Text(event.description),
+                          ),
+                        if (saving) const LinearProgressIndicator(),
                         const SizedBox(height: 16),
                         Wrap(
                           spacing: 12,
                           runSpacing: 8,
                           children: [
                             FilledButton.icon(
-                              onPressed: () => _editEvent(context, event),
+                              onPressed: saving
+                                  ? null
+                                  : () => _editEvent(context, event),
                               icon: const Icon(Icons.edit_outlined),
                               label: const Text('Редагувати подію'),
                             ),
                             OutlinedButton.icon(
-                              onPressed: () => _deleteEvent(context, event),
+                              onPressed: saving
+                                  ? null
+                                  : () => _deleteEvent(context, event),
                               style: OutlinedButton.styleFrom(
                                 foregroundColor: theme.colorScheme.error,
                               ),
