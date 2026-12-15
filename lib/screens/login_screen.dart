@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/app_config.dart';
 import '../core/widgets/custom_text_field.dart';
 import '../state/auth_state.dart';
 import 'register_screen.dart';
@@ -69,7 +70,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                     SizedBox(height: 16),
                     Text(
-                      'Eventful',
+                      AppConfig.name,
                       style: TextStyle(
                         fontSize: 48,
                         fontWeight: FontWeight.bold,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/app_analytics.dart';
+import '../core/app_config.dart';
 import '../core/widgets/event_card.dart';
 import '../core/widgets/load_error.dart';
 import '../state/auth_state.dart';
@@ -112,7 +113,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   if (showExtendedRail) ...[
                     const SizedBox(width: 8),
                     Text(
-                      'Eventful',
+                      AppConfig.name,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ],

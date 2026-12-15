@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
 import 'core/app_analytics.dart';
+import 'core/app_config.dart';
 import 'core/widgets/load_error.dart';
 import 'firebase_options.dart';
 import 'repositories/auth_repository.dart';
@@ -58,6 +59,7 @@ Future<void> main() async {
 
   await SentryFlutter.init((options) {
     options.dsn = 'https://03e7a1dff4fca3bf36d47733bdfae1b0@o4512405001469952.ingest.de.sentry.io/4512405010514000';
+    options.environment = AppConfig.environment;
     options.tracesSampleRate = 1.0;
   }, appRunner: () => runApp(const MyApp()));
 }
@@ -85,7 +87,15 @@ class MyApp extends StatelessWidget {
         ),
       ],
       child: MaterialApp(
-        title: 'Eventful',
+        title: AppConfig.name,
+        builder: (context, child) => AppConfig.isDev
+            ? Banner(
+                message: 'DEV',
+                location: BannerLocation.topEnd,
+                color: Colors.deepPurple,
+                child: child!,
+              )
+            : child!,
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
           colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
